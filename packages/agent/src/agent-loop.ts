@@ -170,6 +170,17 @@ async function runLoop(
 				}
 			}
 
+			// Check for inject messages after tool batch (non-interrupting)
+			const injectMessages = (await config.getInjectMessages?.()) || [];
+			if (injectMessages.length > 0) {
+				for (const msg of injectMessages) {
+					stream.push({ type: "message_start", message: msg });
+					stream.push({ type: "message_end", message: msg });
+					currentContext.messages.push(msg);
+					newMessages.push(msg);
+				}
+			}
+
 			stream.push({ type: "turn_end", message, toolResults });
 
 			// Get steering messages after turn completes

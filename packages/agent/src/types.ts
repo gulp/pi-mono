@@ -95,6 +95,18 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 * Use this for follow-up messages that should wait until the agent finishes.
 	 */
 	getFollowUpMessages?: () => Promise<AgentMessage[]>;
+
+	/**
+	 * Returns inject messages to include with the next LLM call.
+	 *
+	 * Called after tool batch completes (alongside steering check).
+	 * Unlike steering, inject messages do NOT skip remaining tool calls.
+	 * Unlike follow-up, inject messages are delivered inside the current turn.
+	 *
+	 * Use this for mid-turn notifications (e.g., background task completion)
+	 * that should inform the LLM without interrupting tool execution.
+	 */
+	getInjectMessages?: () => Promise<AgentMessage[]>;
 }
 
 /**

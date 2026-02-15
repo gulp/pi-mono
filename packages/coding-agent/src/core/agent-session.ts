@@ -163,8 +163,8 @@ export interface PromptOptions {
 	expandPromptTemplates?: boolean;
 	/** Image attachments */
 	images?: ImageContent[];
-	/** When streaming, how to queue the message: "steer" (interrupt) or "followUp" (wait). Required if streaming. */
-	streamingBehavior?: "steer" | "followUp";
+	/** When streaming, how to queue the message: "steer" (interrupt), "followUp" (wait), or "inject" (mid-turn, non-interrupting). Required if streaming. */
+	streamingBehavior?: "steer" | "followUp" | "inject";
 	/** Source of input for extension input event handlers. Defaults to "interactive". */
 	source?: InputSource;
 }
@@ -225,6 +225,8 @@ export class AgentSession {
 	private _steeringMessages: string[] = [];
 	/** Tracks pending follow-up messages for UI display. Removed when delivered. */
 	private _followUpMessages: string[] = [];
+	/** Tracks pending inject messages (mid-turn, non-interrupting). */
+	private _injectMessages: string[] = [];
 	/** Messages queued to be included with the next user prompt as context ("asides"). */
 	private _pendingNextTurnMessages: CustomMessage[] = [];
 
@@ -750,6 +752,8 @@ export class AgentSession {
 			}
 			if (options.streamingBehavior === "followUp") {
 				await this._queueFollowUp(expandedText, currentImages);
+			} else if (options.streamingBehavior === "inject") {
+				await this._queueInject(expandedText, currentImages);
 			} else {
 				await this._queueSteer(expandedText, currentImages);
 			}
@@ -979,6 +983,22 @@ export class AgentSession {
 	}
 
 	/**
+	 * Internal: Queue an inject message (non-interrupting, mid-turn delivery).
+	 */
+	private async _queueInject(text: string, images?: ImageContent[]): Promise<void> {
+		this._injectMessages.push(text);
+		const content: (TextContent | ImageContent)[] = [{ type: "text", text }];
+		if (images) {
+			content.push(...images);
+		}
+		this.agent.inject({
+			role: "user",
+			content,
+			timestamp: Date.now(),
+		});
+	}
+
+	/**
 	 * Throw an error if the text is an extension command.
 	 */
 	private _throwIfExtensionCommand(text: string): void {
@@ -1005,11 +1025,11 @@ export class AgentSession {
 	 *
 	 * @param message Custom message with customType, content, display, details
 	 * @param options.triggerTurn If true and not streaming, triggers a new LLM turn
-	 * @param options.deliverAs Delivery mode: "steer", "followUp", or "nextTurn"
+	 * @param options.deliverAs Delivery mode: "steer", "followUp", "inject", or "nextTurn"
 	 */
 	async sendCustomMessage<T = unknown>(
 		message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details">,
-		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
+		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "inject" | "nextTurn" },
 	): Promise<void> {
 		const appMessage = {
 			role: "custom" as const,
@@ -1024,6 +1044,8 @@ export class AgentSession {
 		} else if (this.isStreaming) {
 			if (options?.deliverAs === "followUp") {
 				this.agent.followUp(appMessage);
+			} else if (options?.deliverAs === "inject") {
+				this.agent.inject(appMessage);
 			} else {
 				this.agent.steer(appMessage);
 			}
@@ -1047,11 +1069,11 @@ export class AgentSession {
 	 * When the agent is streaming, use deliverAs to specify how to queue the message.
 	 *
 	 * @param content User message content (string or content array)
-	 * @param options.deliverAs Delivery mode when streaming: "steer" or "followUp"
+	 * @param options.deliverAs Delivery mode when streaming: "steer", "followUp", or "inject"
 	 */
 	async sendUserMessage(
 		content: string | (TextContent | ImageContent)[],
-		options?: { deliverAs?: "steer" | "followUp" },
+		options?: { deliverAs?: "steer" | "followUp" | "inject" },
 	): Promise<void> {
 		// Normalize content to text string + optional images
 		let text: string;
@@ -1092,13 +1114,14 @@ export class AgentSession {
 		const followUp = [...this._followUpMessages];
 		this._steeringMessages = [];
 		this._followUpMessages = [];
+		this._injectMessages = [];
 		this.agent.clearAllQueues();
 		return { steering, followUp };
 	}
 
-	/** Number of pending messages (includes both steering and follow-up) */
+	/** Number of pending messages (includes steering, follow-up, and inject) */
 	get pendingMessageCount(): number {
-		return this._steeringMessages.length + this._followUpMessages.length;
+		return this._steeringMessages.length + this._followUpMessages.length + this._injectMessages.length;
 	}
 
 	/** Get pending steering messages (read-only) */
@@ -1157,6 +1180,7 @@ export class AgentSession {
 		this.agent.sessionId = this.sessionManager.getSessionId();
 		this._steeringMessages = [];
 		this._followUpMessages = [];
+		this._injectMessages = [];
 		this._pendingNextTurnMessages = [];
 
 		this.sessionManager.appendThinkingLevelChange(this.thinkingLevel);
@@ -2342,6 +2366,7 @@ export class AgentSession {
 		await this.abort();
 		this._steeringMessages = [];
 		this._followUpMessages = [];
+		this._injectMessages = [];
 		this._pendingNextTurnMessages = [];
 
 		// Set new session

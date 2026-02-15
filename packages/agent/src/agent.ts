@@ -112,6 +112,7 @@ export class Agent {
 	private transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
 	private steeringQueue: AgentMessage[] = [];
 	private followUpQueue: AgentMessage[] = [];
+	private injectQueue: AgentMessage[] = [];
 	private steeringMode: "all" | "one-at-a-time";
 	private followUpMode: "all" | "one-at-a-time";
 	public streamFn: StreamFn;
@@ -261,6 +262,15 @@ export class Agent {
 		this.followUpQueue.push(m);
 	}
 
+	/**
+	 * Queue an inject message to be included with the next LLM call.
+	 * Delivered after tool batch completes, does NOT skip remaining tools.
+	 * Does NOT trigger a new turn (unlike followUp).
+	 */
+	inject(m: AgentMessage) {
+		this.injectQueue.push(m);
+	}
+
 	clearSteeringQueue() {
 		this.steeringQueue = [];
 	}
@@ -269,13 +279,18 @@ export class Agent {
 		this.followUpQueue = [];
 	}
 
+	clearInjectQueue() {
+		this.injectQueue = [];
+	}
+
 	clearAllQueues() {
 		this.steeringQueue = [];
 		this.followUpQueue = [];
+		this.injectQueue = [];
 	}
 
 	hasQueuedMessages(): boolean {
-		return this.steeringQueue.length > 0 || this.followUpQueue.length > 0;
+		return this.steeringQueue.length > 0 || this.followUpQueue.length > 0 || this.injectQueue.length > 0;
 	}
 
 	private dequeueSteeringMessages(): AgentMessage[] {
@@ -308,6 +323,12 @@ export class Agent {
 		return followUp;
 	}
 
+	private dequeueInjectMessages(): AgentMessage[] {
+		const inject = this.injectQueue.slice();
+		this.injectQueue = [];
+		return inject;
+	}
+
 	clearMessages() {
 		this._state.messages = [];
 	}
@@ -328,6 +349,7 @@ export class Agent {
 		this._state.error = undefined;
 		this.steeringQueue = [];
 		this.followUpQueue = [];
+		this.injectQueue = [];
 	}
 
 	/** Send a prompt with an AgentMessage */
@@ -443,6 +465,7 @@ export class Agent {
 				return this.dequeueSteeringMessages();
 			},
 			getFollowUpMessages: async () => this.dequeueFollowUpMessages(),
+			getInjectMessages: async () => this.dequeueInjectMessages(),
 		};
 
 		let partial: AgentMessage | null = null;
